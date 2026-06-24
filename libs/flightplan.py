@@ -9,7 +9,11 @@ from .telemetry import Telemetry
 from .derivative import Derivative
 from .dataset import Dataset
 from .flaptuning import FlapTuningV2
+from .xtuning import XTuning
+from .ytuning import YTuning
+from .head_tuning import HeadTuning
 from .landing_guidance import shouldStartLanding
+from .oppala import Oppala
 
 
 #from rendezvous import Rendezvous
@@ -20,9 +24,9 @@ class FlightPlan:
         self.conn = conn
         self.flightId = time.time()
         if vessel is None:
-            self.vessel = self.conn.space_center.active_vessel
+            self.vessel = Oppala.cast(self.conn.space_center.active_vessel)
         else:
-            self.vessel = vessel
+            self.vessel = Oppala.cast(vessel)
         self.flight = self.vessel.flight()
         self.telemetry = Telemetry(self.conn,self.vessel)
         self.altitude = self.telemetry.streamAltitude()
@@ -41,19 +45,21 @@ class FlightPlan:
                                                                                             rotation=self.vessel.surface_reference_frame))
         self.position = {'lat':self.telemetry.streamLatitude(),'long':self.telemetry.streamLongitude()}
         self.padCoordinates = {'lat':self.position['lat'](),'long':self.position['long']()}
-        
-        self.padPosition = self.vessel.position(self.vessel.orbit.body.reference_frame)
-        self.padReferenceFrame = self.conn.space_center.ReferenceFrame.create_relative(self.vessel.orbit.body.reference_frame,position=self.padPosition)
+        self.padReferenceFrame = self.conn.space_center.ReferenceFrame.create_relative(self.vessel.orbit.body.reference_frame,position=self.vessel.position(self.vessel.orbit.body.reference_frame),rotation=self.vessel.rotation(self.vessel.orbit.body.reference_frame))
+        self.conn.drawing.add_direction_from_com((0, 0, 1), self.padReferenceFrame) #north
+        self.conn.drawing.add_direction_from_com((1, 0, 0), self.padReferenceFrame) #east
+        self.conn.drawing.add_direction_from_com((0, 1, 0), self.padReferenceFrame) #altitude
         self.horizontalSpeed = self.telemetry.streamHorizontalSpeed(self.padReferenceFrame)
         self.deltaDistPad = Derivative(self.distanceToPad)
-        self.backFlaps = self.vessel.parts.with_title('Ailette delta Prestige')
-        self.frontFlaps = self.vessel.parts.with_title('Petite aile delta')
         logging.info(self.padCoordinates)
         self.logLanding = False
         self.neuralLand = False
         self.deltaAngle = 0
         self.identifyFlaps()
 
+        self.roll = 0 #left -1 right 1 none 0
+        self.rollCoefficient = 4
+    
     def setLoggingLanding(self):
         self.logLanding = True
         self.landingDataset = Dataset("landing.csv")
@@ -62,36 +68,45 @@ class FlightPlan:
         self.neuralLand = True
  #       self.neuralLanding = NeuralLanding("landing.v3.model")
 
+    
     def control(self):
         self.conn.space_center.active_vessel = self.vessel
 
-    def setSAS(self,mode = None):
-        self.vessel.auto_pilot.disengage()
-        self.vessel.control.sas = True
-        time.sleep(0.1)
-        self.vessel.control.sas_mode = (self.vessel.control.sas_mode.stability_assist if mode == None else mode)
-        
+    def setLandingPointFromPad(self,x,y):
+        self.landingPoint = [x,y]
     
+    def getYawtoPoint(self,x,y) -> float:
+        positionFromPad = self.getPositionFromPad()
+        yaw = math.degrees(math.atan2(x - positionFromPad[0],y - positionFromPad[2]))
+        if yaw < 0:
+            yaw = 360 + yaw
+        logging.debug("current heading:" + str(self.getHeading()) + " yaw to point : " + str(yaw) + "position from pad : " + str(positionFromPad) + " target point : " + str([x,y]))
+        return yaw
+        
     def testLaunch(self,shutdownHeight=3000) -> None:
         self.setFlap([90,90])
+        #self.setLandingPointFromPad(0,500) #landing track
+        #self.setLandingPointFromPad(0,0) #launch pad
+        self.setLandingPointFromPad(30,0) #behind launch pad
         time.sleep(1)
         self.vessel.control.rcs = True
         self.vessel.control.throttle = 1.0
         
-        self.setSAS()
+        self.vessel.setSAS()
         
         self.separateStage()
         self.vessel.parts.engines
         
         while self.altitude()<300:
             time.sleep(1.5)
+            logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(self.altitude()))
         self.vessel.auto_pilot.engage()
         self.vessel.auto_pilot.target_pitch_and_heading(90, 90)
-        
+        self.vessel.auto_pilot.target_roll=0
         stageSeparation = False
         while True:
             logging.debug("distance to pad : " + str(self.distanceToPad()))
-
+            logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(self.altitude()))
             if self.altitude()> 1000 and not stageSeparation:
                 self.separateStage()
                 self.vessel.control.activate_next_stage()
@@ -107,13 +122,15 @@ class FlightPlan:
                 
                 break
             time.sleep(1)
-        yaw = self.yawToPoint(self.padCoordinates['lat'],self.padCoordinates['long'])
-        self.vessel.auto_pilot.target_heading = yaw
-        self.vessel.auto_pilot.target_roll=0
+        
+        
+        #self.vessel.auto_pilot.target_roll=0
         time.sleep(2)
+        self.vessel.auto_pilot.target_heading = (self.getYawtoPoint(self.landingPoint[0],self.landingPoint[1]) + 180 ) % 360
         self.vessel.auto_pilot.wait()
         self.vessel.control.rcs = False
         while self.verticalSpeed()>0:
+            logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(self.altitude()))
             time.sleep(0.5)
         logging.info("Shutting down engines!")
         self.vessel.control.throttle = 0
@@ -126,12 +143,6 @@ class FlightPlan:
         #self.vessel.control.rcs = True
         self.vessel.control.throttle = 1.0
 
-        #logging.info("3")
-        #time.sleep(1)
-        #logging.info("2")
-        #time.sleep(1)
-        #logging.info("1")
-        #time.sleep(1)
         logging.info("lift off")
         
         startTime = self.ut()
@@ -140,8 +151,6 @@ class FlightPlan:
         self.vessel.auto_pilot.target_pitch_and_heading(90, 90)
         turnAngle = 0
         self.separateStage()
-        #apoapsis = self.apoapsis()
-        #hSpeed = self.horizontalSpeed()
         while True:
             if self.fuel() < 10:
                 self.vessel.control.rcs = False
@@ -178,8 +187,6 @@ class FlightPlan:
         while self.altitude() < self.vessel.orbit.body.atmosphere_depth:
             time.sleep(1)
 
-
-
         mu = self.vessel.orbit.body.gravitational_parameter
         r = self.vessel.orbit.apoapsis
         a1 = self.vessel.orbit.semi_major_axis
@@ -210,7 +217,6 @@ class FlightPlan:
         leadTtime = 5
         self.conn.space_center.warp_to(burnUt - leadTtime)
 
-
         # Execute burn
         logging.info('Ready to execute burn')
         timeToApoapsis = self.telemetry.streamTimeToApoapsis()
@@ -225,7 +231,6 @@ class FlightPlan:
         deltaBurn =Derivative(remainingBurn,0.001)
         self.vessel.control.throttle = 0.2
         while remainingBurn()[1] > 0.1 and deltaBurn.getDelta(1)< 0:
-            #logging.info(remainingBurn()[1])
             pass
         self.vessel.control.throttle = 0.0
         node.remove()
@@ -233,42 +238,20 @@ class FlightPlan:
         longitude = self.position['long']()
         duration = endTime - startTime
         logging.info('Orbit achieved in ' + str(duration) + ' s with longitude ' + str(longitude))
-        self.openDockingPort()
-        #self.deploySolarPanels()
-
+        self.vessel.openDockingPort()
+        
         return self.fuel()                
     
-
-    def deploySolarPanels(self, state = True):
-        for panel in self.vessel.parts.solar_panels:
-            panel.deployed = state
-    
-    def deployAntenna(self, state = True):
-        try:
-            self.vessel.parts.with_name("mediumDishAntenna")[0].antenna.deployed = state
-        except IndexError:
-            logging.warning("No mediumDishAntenna found, cannot deploy antenna")
-        try:
-            self.vessel.parts.with_name("HighGainAntenna")[0].antenna.deployed = state
-        except IndexError:
-            logging.warning("No HighGainAntenna found, cannot deploy antenna")
-        time.sleep(1)
-        
-    def openDockingPort(self, state = True):
-        self.vessel.parts.docking_ports[0].shielded = not state
-
     def reentry(self,file):
-        self.deploySolarPanels(False)
-        self.openDockingPort(False)
+        self.vessel.deploySolarPanels(False)
+        self.vessel.openDockingPort(False)
         self.vessel.auto_pilot.engage()
         self.vessel.auto_pilot.reference_frame = self.vessel.surface_velocity_reference_frame
-        #self.vessel.auto_pilot.reference_frame = self.vessel.surface_reference_frame
         
         self.vessel.auto_pilot.target_roll = 0
-        #self.vessel.auto_pilot.target_heading = self.vessel.flight().heading
         self.vessel.control.rcs = False
         flight = self.vessel.flight()
-        tuner = FlapTuningV2(self.getFrontFlapAngle,self.getBackFlapAngle,self.setFrontFlap, self.setBackFlap,self.getPitch)
+        tuner = FlapTuningV2(self.vessel.getFrontFlapAngle,self.vessel.getBackFlapAngle,self.vessel.setFrontFlap, self.vessel.setBackFlap,self.getPitch,self.getFrontDynamicPressure)
         tuner.setReverse(False)
         tuner.setStep(0.5)
         tuner.setThreshold(5)
@@ -277,9 +260,9 @@ class FlightPlan:
             for row in desorbitreader:
                 (angle, bf,ff,speed,mode) = row
                 if bf != "":
-                    self.setBackFlap(int(bf))
+                    self.vessel.setBackFlap(int(bf))
                 if ff != "":
-                    self.setFrontFlap(int(ff))
+                    self.vessel.setFrontFlap(int(ff))
                 if mode == "reentry":
                     tuner.setFrontState(True)
                     tuner.setBackState(True)
@@ -288,7 +271,6 @@ class FlightPlan:
                     tuner.setBackState(False)
                 
                 self.vessel.auto_pilot.target_pitch = float(angle)
-                #self.vessel.auto_pilot.target_pitch_and_heading(float(angle),self.yawToPoint(self.padCoordinates["lat"],self.padCoordinates["long"]))
                 
                 tuner.setTargetPosition(float(angle) + self.getProgradAngle())
                 #aligned = False
@@ -329,9 +311,9 @@ class FlightPlan:
     def desorbit(self,burnDuration=5):
         self.vessel.control.throttle = 0
         self.conn.space_center.clear_target()
-        self.openDockingPort(False)
-        self.activateRCS(False)
-        self.deploySolarPanels(False)
+        self.vessel.openDockingPort(False)
+        self.vessel.activateRCS(False)
+        self.vessel.deploySolarPanels(False)
         self.vessel.control.sas = False
         self.vessel.auto_pilot.engage()
         self.vessel.control.rcs = True
@@ -354,8 +336,8 @@ class FlightPlan:
         #time.sleep(burnDuration)
         self.vessel.control.throttle = 0
         #self.curveFlaps()
-        self.setBackFlap(40)
-        self.setFrontFlap(40)
+        self.vessel.setBackFlap(40)
+        self.vessel.setFrontFlap(40)
         
         self.vessel.auto_pilot.target_roll = 0
         self.vessel.auto_pilot.target_direction = (1, 1, 0)
@@ -382,7 +364,7 @@ class FlightPlan:
         flight = self.vessel.flight()
         self.vessel.control.rcs = True
         logging.debug("backflap angle : " + str(angle) + " prograde vector size:" + str(prograde))
-        self.setBackFlap(angle)
+        self.vessel.setBackFlap(angle)
         
         while self.horizontalSpeed() > 150:
             logging.debug('horizontal speed : ' + str(self.horizontalSpeed()) + 'vertical speed : '  + str(self.verticalSpeed()) + " pitch: " + str(flight.pitch))
@@ -395,6 +377,20 @@ class FlightPlan:
     def calculateVelocityForOrbit(self,altitude) -> int:
         return math.sqrt(self.vessel.orbit.body.gravitational_parameter / (self.vessel.orbit.body.equatorial_radius + altitude))
 
+    def getPositionFromPad(self) -> tuple[float,float,float]:
+        return self.vessel.position(self.padReferenceFrame)
+    
+    def getXPositionFromPad(self) -> float:
+        return self.vessel.position(self.padReferenceFrame)[0]
+
+    def getYPositionFromPad(self) -> float:
+        return self.vessel.position(self.padReferenceFrame)[2]
+
+    def getDistanceFromPad(self) -> float:
+        return math.sqrt(pow(self.getXPositionFromPad(),2) + pow(self.getYPositionFromPad(),2))
+
+    def getDirectionFromPad(self) -> tuple[float,float,float]:
+        return self.vessel.direction(self.vessel.surface_reference_frame)
     
     def yawToPoint(self, lat,long)-> int:
         #radius = self.vessel.orbit.body.equatorial_radius
@@ -421,7 +417,6 @@ class FlightPlan:
             return (360 - abs(angle)) * angle / abs(angle)
         else :
             return angle
-        
 
     def curveFlaps(self) -> None:
         logging.info("curve flaps")
@@ -445,30 +440,18 @@ class FlightPlan:
         #front flaps
         self.vessel.parts.robotic_hinges[3].target_angle = self.vessel.parts.robotic_hinges[3].target_angle - 3
 
-    def getFrontFlapAngle(self) -> int:
-        return self.vessel.parts.robotic_hinges[2].target_angle
-    
-    def getBackFlapAngle(self) -> int:
-        return self.vessel.parts.robotic_hinges[0].target_angle
-
-    def fixCurve(curve) -> float:
-        if curve > 90:
-            return 90
-        if curve < 20:
-            return 20
-        return curve
-    
-    def setFrontFlap(self,curve) -> None:
-        self.vessel.parts.robotic_hinges[2].target_angle = FlightPlan.fixCurve(curve)
-        self.vessel.parts.robotic_hinges[3].target_angle = FlightPlan.fixCurve(curve)
-
-    def setBackFlap(self,curve) -> None:
-        self.vessel.parts.robotic_hinges[0].target_angle = FlightPlan.fixCurve(curve)
-        self.vessel.parts.robotic_hinges[1].target_angle = FlightPlan.fixCurve(curve)
-
+    def rollLeft(self) -> None:
+        self.roll = -1
+        
+    def rollRight(self) -> None:
+        self.roll = 1
+        
+    def rollNone(self) -> None:
+        self.roll = 0
+        
     def setFlap(self,curve):
-        self.setBackFlap(curve[0])
-        self.setFrontFlap(curve[1])
+        self.vessel.setBackFlap(curve[0])
+        self.vessel.setFrontFlap(curve[1])
     
     def setControlPitch(self,pitch):
         logging.debug("control pitch : " + str(pitch))
@@ -476,18 +459,6 @@ class FlightPlan:
 
     def getHorizontalVelocity(self):
         return self.velocity()[1]
-
-    def spin(self, direction) -> None:
-        if direction == "left":
-            self.vessel.parts.robotic_hinges[0].target_angle = 120
-            self.vessel.parts.robotic_hinges[1].target_angle = 30
-            self.vessel.parts.robotic_hinges[2].target_angle = 120
-            self.vessel.parts.robotic_hinges[3].target_angle = 30
-        else :
-            self.vessel.parts.robotic_hinges[0].target_angle = 30
-            self.vessel.parts.robotic_hinges[1].target_angle = 120
-            self.vessel.parts.robotic_hinges[2].target_angle = 30
-            self.vessel.parts.robotic_hinges[3].target_angle = 120
 
     def getAngularVelocityMagnitude(self):
         angular_velocity = self.vessel.angular_velocity(self.vessel.surface_reference_frame)
@@ -498,20 +469,16 @@ class FlightPlan:
         self.vessel.control.throttle = 0.3
         self.vessel.control.rcs = True
         
-        self.setFrontFlap(90)
-        self.setBackFlap(20)
-        self.setSAS(mode=self.vessel.control.sas_mode.retrograde)
-        
-        #while abs(self.flight.pitch - 90) > 3 or self.getAngularVelocityMagnitude() > 0.05:
-        #    time.sleep(0.01)
-        #    logging.debug("angular velocity : " + str(self.getAngularVelocityMagnitude()) + " pitch : " + str(self.flight.pitch))
-        #    if abs(self.flight.pitch - 90) < 3:
-        #        self.setFrontFlap(20)
+        self.vessel.setFrontFlap(90)
+        self.vessel.setBackFlap(20)
+        self.vessel.setSAS(mode=self.vessel.control.sas_mode.retrograde)
         
         while abs(self.flight.pitch - 90) > 10 or self.getAngularVelocityMagnitude() > 1:
             time.sleep(0.01)
             logging.debug("angular velocity : " + str(self.getAngularVelocityMagnitude()) + " pitch : " + str(abs(self.flight.pitch - 90)))
-        self.setFrontFlap(20)
+            self.logPositionFromPad()
+        
+        self.vessel.setFrontFlap(20)
         bellyflop_duration = self.ut() - bellyflop_start
         logging.info("bellyflop duration : " + str(bellyflop_duration) + " s")
         self.vessel.control.throttle = 1.0
@@ -543,6 +510,12 @@ class FlightPlan:
     def getPitch(self) -> float:
         return self.flight.pitch
     
+    def getRoll(self) -> float:
+        return self.flight.roll
+    
+    def getHeading(self) -> float:
+        return self.flight.heading
+    
     def getProgradAngle(self) -> float:
         return math.asin(np.dot((1,0,0),self.flight.prograde))  * (180.0/math.pi)
         
@@ -557,32 +530,21 @@ class FlightPlan:
         self.vessel.parts.robotic_hinges[2].target_angle = 90
         self.vessel.parts.robotic_hinges[3].target_angle = 90
 
-    def deployLegs(self) -> None:
-        for leg in self.vessel.parts.legs:
-            logging.info("deploy legs")
-            leg.deployed = True
-
-
-    def activateRCS(self,active = True) -> None:
-        for rcs in self.vessel.parts.rcs:
-            if rcs.part.name == "RCSBlock.v2":
-                rcs.enabled = active
        
     def distanceToPad(self) -> float:
         return self.distanceToPoint(self.padCoordinates['lat'],self.padCoordinates['long'])
 
     def prepareLanding(self) -> None:
-        logging.debug("prepare landing")
-        self.setFrontFlap(30)
-        self.setBackFlap(90)
+        logging.info("prepare landing")
+        self.vessel.setFrontFlap(20)
+        self.vessel.setBackFlap(90)
         self.vessel.control.rcs = True
         self.vessel.auto_pilot.engage()
-        flight = self.vessel.flight()
         
         self.vessel.auto_pilot.target_roll = 0
         self.vessel.auto_pilot.target_pitch = 0
 
-        while flight.pitch > 25:
+        while self.flight.pitch > 25:
             time.sleep(0.1)
 
     def reachSpeed(self,targetSpeed) -> None:
@@ -638,27 +600,143 @@ class FlightPlan:
         if abs(self.velocity()[2])<1:
             self.vessel.control.right = 0
 
+    def getAtmosphereDensity(self) -> float:
+        return self.flight.atmosphere_density
+    
+    def getAutoPilotRoll(self) -> float:
+        return self.vessel.auto_pilot.target_roll
+
+    def setAutoPilotRoll(self,roll) -> None:
+        self.vessel.auto_pilot.target_roll = roll
+        if roll > 0:
+            self.vessel.rollRight()
+        elif roll < 0:
+            self.vessel.rollLeft()
+        else:
+            self.vessel.rollNone()
+
+    def setAutoPilotHeading(self,angle) -> None:
+        self.vessel.auto_pilot.target_heading = angle
+        
+    def logPositionFromPad(self) -> None:
+        positionFromPad = self.getPositionFromPad()
+        logging.debug(
+            "GRAPH: POSITION FROM PAD : ({:.3f}, {:.3f}, {:.3f})".format(
+                float(positionFromPad[0]),
+                float(positionFromPad[1]),
+                float(positionFromPad[2]),
+            )
+        )
+
+    def logGraphTelemetry(self) -> None:
+        tuner = self.tuner
+        xTuner = self.xTuner
+        headTuner = self.headTuner
+        positionFromPad = self.getPositionFromPad()
+        positionAtZeroVelocity = (
+            "{:.6f}".format(float(tuner.positionAtZeroVelocity))
+            if tuner.positionAtZeroVelocity is not False
+            else "NONE"
+        )
+        xTunerPositionAtZeroVelocity = (
+            "{:.6f}".format(float(xTuner.positionAtZeroVelocity))
+            if xTuner.positionAtZeroVelocity is not False
+            else "NONE"
+        )
+        headTunerPositionAtZeroVelocity = (
+            "{:.6f}".format(float(headTuner.positionAtZeroVelocity))
+            if headTuner.positionAtZeroVelocity is not False
+            else "NONE"
+        )
+        logging.debug(
+            "GRAPH: POSITION FROM PAD : ({:.3f}, {:.3f}, {:.3f}) "
+            "TARGET PITCH : {:.3f} CURRENT PITCH : {:.3f} "
+            "AIR DENSITY : {:.6f} HORIZONTAL SPEED : {:.3f} "
+            "FRONT FLAP : {:.3f} BACK FLAP : {:.3f} "
+            "TUNER POSITION : {:.6f} TUNER DELTAPOSITION : {:.6f} "
+            "TUNER DELTADELTAPOSITION : {:.6f} TUNER DELTADELTADELTAPOSITION : {:.6f} "
+            "TUNER POSITIONATZEROVELOCITY : {} "
+            "XTUNER TARGETPOSITION : {:.6f} XTUNER POSITION : {:.6f} "
+            "XTUNER DELTAPOSITION : {:.6f} XTUNER DELTADELTAPOSITION : {:.6f} "
+            "XTUNER DELTADELTADELTAPOSITION : {:.6f} "
+            "XTUNER POSITIONATZEROVELOCITY : {} "
+            "HEADING : {:.3f} TARGET HEADING : {:.3f} "
+            "HEADING POSITIONATZEROVELOCITY : {}".format(
+                float(positionFromPad[0]),
+                float(positionFromPad[1]),
+                float(positionFromPad[2]),
+                float(tuner.getTargetPosition()),
+                float(self.getPitch()),
+                float(self.flight.atmosphere_density),
+                float(self.horizontalSpeed()),
+                float(self.vessel.getFrontFlapAngle()),
+                float(self.vessel.getBackFlapAngle()),
+                float(tuner.positionT1),
+                float(tuner.deltaPositionT1),
+                float(tuner.deltaDeltaPositionT1),
+                float(tuner.deltaDeltaDeltaPositionT1),
+                positionAtZeroVelocity,
+                float(xTuner.getTargetPosition()),
+                float(xTuner.positionT1),
+                float(xTuner.deltaPositionT1),
+                float(xTuner.deltaDeltaPositionT1),
+                float(xTuner.deltaDeltaDeltaPositionT1),
+                xTunerPositionAtZeroVelocity,
+                float(self.getHeading()),
+                float(headTuner.angle),
+                headTunerPositionAtZeroVelocity,
+            )
+        )
+
     def landing(self) -> None:
         throttle = 1.0
         self.vessel.auto_pilot.engage()
         self.vessel.auto_pilot.reference_frame = self.vessel.surface_reference_frame
-        flight = self.vessel.flight()
         self.vessel.control.rcs = False
         self.vessel.auto_pilot.target_roll = 0
         self.vessel.auto_pilot.target_pitch = 0
-        self.vessel.auto_pilot.target_heading = self.vessel.flight().heading
-        tuner = FlapTuningV2(self.getFrontFlapAngle,self.getBackFlapAngle,self.setFrontFlap, self.setBackFlap,self.getPitch)
+        self.vessel.auto_pilot.target_heading = self.flight.heading
+        tuner = FlapTuningV2(self.vessel.getFrontFlapAngle,self.vessel.getBackFlapAngle,self.vessel.setFrontFlap, self.vessel.setBackFlap,self.getPitch,self.getAtmosphereDensity)
         tuner.setTargetPosition(0)
-        tuner.setThreshold(1)
+        tuner.setThreshold(0.5)
         tuner.setReverse(True)
-
+        xTuner = XTuning(tuner.getTargetPosition,tuner.setTargetPosition,self.getDistanceFromPad,self.getPitch)
+        headTuner = HeadTuning(self.vessel.turnLeft,self.vessel.turnRight,self.vessel.goStraight,self.getHeading,self.setAutoPilotHeading)
+        self.tuner = tuner
+        self.xTuner = xTuner
+        self.headTuner = headTuner
+        xTuner.setTargetPosition(-20)
+        
+        positionFromPad = self.getPositionFromPad()
+        #calculate heading angle
+        point = self.landingPoint
+        distance = math.sqrt((positionFromPad[0] - point[0]) **2 + (positionFromPad[2] - point[1])**2)
+        headingAngle = math.degrees(math.atan2(point[0] - positionFromPad[0],point[1] - positionFromPad[2]))
+        xTuner.setTargetPosition(distance)
+        logging.debug("current heading:" + str(self.getHeading()) + " heading angle : " + str(headingAngle))
+        if abs(headingAngle - self.getHeading()) > abs((headingAngle + 180) % 360 - self.getHeading()):
+            headingAngle = headingAngle + 180 % 360
+            xTuner.setTargetPosition(-distance)
+        logging.debug("current heading:" + str(self.getHeading()) + " heading angle : " + str(headingAngle))
+        headTuner.setAngle(headingAngle)
+        
+        MARGIN = 3
         while True:
-            logging.debug('horizontal speed : ' + str(self.horizontalSpeed()) + ' vertical speed : '  + str(self.verticalSpeed()) + " pitch: " + str(flight.pitch) + " atmo density : " + str(flight.atmosphere_density))
+            landingZone = self.estimateLandingZone()
+            logging.debug("landing zone : " + str(landingZone))
+            positionFromPad = self.getPositionFromPad()
+            directionFromPad = self.getDirectionFromPad()
+            logging.debug("position from pad : " + str(positionFromPad) + " direction from pad : " + str(directionFromPad))
+            
+            logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(self.altitude()))
             time.sleep(0.1)
+            headTuner.tune()
+            xTuner.tune()
+            self.vessel.auto_pilot.target_pitch = xTuner.getTargetPosition()
             tuner.tune()
-            logging.debug('front flap : ' + str(self.getFrontFlapAngle()) + ' back flap : '  + str(self.getBackFlapAngle()))
+            self.logGraphTelemetry()
 
-            drag_vec = flight.drag
+            drag_vec = self.flight.drag
             drag_force = drag_vec[0]
             drag_acc = drag_force / self.vessel.mass
             g = self.vessel.orbit.body.surface_gravity
@@ -667,10 +745,10 @@ class FlightPlan:
                 f"a_drag={drag_acc:.2f} m/s²  "
                 f"a_eff={max(0.0, g - drag_acc):.2f} m/s² "
                 f"v_z={self.verticalSpeed():.2f} m/s "
-                f"dyn_pressure={flight.dynamic_pressure:.2f} Pa"
+                f"dyn_pressure={self.flight.dynamic_pressure:.2f} Pa"
             )
             vz=self.verticalSpeed()
-            dyn_pressure=flight.dynamic_pressure
+            dyn_pressure=self.flight.dynamic_pressure
             startLanding = shouldStartLanding(
                 h=self.altitude(),
                 vz=vz,
@@ -690,32 +768,43 @@ class FlightPlan:
             )
             if startLanding['bellyflop_now']: 
                 break
-
+        tuner.setTargetPosition(0)
+        self.rollNone()
+        self.vessel.auto_pilot.target_roll = 0
         self.bellyFlop()
         
         autopilot_engaged = False
-        self.deployLegs()
-        while self.altitude() > 7:
-            throttle = (self.vessel.mass / self.vessel.max_thrust) * (self.vessel.orbit.body.surface_gravity + self.verticalSpeed() ** 2 / (2 * self.altitude())) * 1.2
+        positionFromPad = self.getPositionFromPad()
+        directionFromPad = self.getDirectionFromPad()
+        logging.debug("position from pad : " + str(positionFromPad) + " direction from pad : " + str(directionFromPad))
+        self.vessel.deployLegs()
+        altitudeT0 = 1000
+        while self.altitude() > 7 and self.verticalSpeed() < 0:
+            altitudeT1 = self.altitude()
+            logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(altitudeT1) + " vertical speed : " + str(self.verticalSpeed()) + " horizontal speed : " + str(self.horizontalSpeed()))
+            throttle = (self.vessel.mass / self.vessel.max_thrust) * (self.vessel.orbit.body.surface_gravity + self.verticalSpeed() ** 2 / (2 * altitudeT1)) * 1.2
             self.vessel.control.throttle = throttle
             logging.debug('throttle : ' + str(throttle))
             logging.debug('horizontal speed : ' + str(self.horizontalSpeed()) + ' vertical speed : '  + str(self.verticalSpeed()))
-            if self.altitude() < 30 and not autopilot_engaged:
+            if altitudeT1 < 30 and not autopilot_engaged:
                 self.vessel.auto_pilot.engage()
                 self.vessel.auto_pilot.target_direction = (1, 0, 0)
                 autopilot_engaged = True
+            self.logPositionFromPad()
+            if altitudeT1 == altitudeT0:
+                logging.warning("altitude not changing, possible crash")
+                break
+            altitudeT0 = altitudeT1
             time.sleep(0.1)
-       
+
         logging.info("engines shutdown")
         self.vessel.control.throttle = 0
         
         time.sleep(3)
         self.vessel.control.rcs = False
+        logging.debug('TARGET PITCH : ' + str(tuner.getTargetPosition()) + ' CURRENT PITCH : ' + str(self.getPitch()) +' X POSITION : '  + str(self.getXPositionFromPad()))
         return
         
-        
-        if self.logLanding:
-            self.landingDataset.close()
         
     def touchDown(self):
         logging.debug("touchdown")

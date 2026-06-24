@@ -2,7 +2,7 @@ import logging
 from rich.logging import RichHandler
 
 
-def setup(level=logging.DEBUG):
+def setup(level=logging.DEBUG, path=None):
     logging.basicConfig(
         level=level,
         format="%(message)s",
@@ -13,6 +13,7 @@ def setup(level=logging.DEBUG):
                 show_path=True,
                 markup=True,
                 log_time_format="[%H:%M:%S]",
-            )
+            ),
+            logging.FileHandler(path) if path else logging.NullHandler(),
         ],
     )

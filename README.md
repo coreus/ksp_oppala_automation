@@ -30,7 +30,7 @@ https://www.youtube.com/watch?v=QMxKuYUfXSc
 Run missions from the command line:
 
 ```bash
-python takeoff.py <plan> <vesselName> [target]
+python liftoff.py <plan> <vesselName> [target]
 ```
 
 | Plan | Description |
@@ -89,7 +89,7 @@ During atmospheric reentry, flap angles are tuned in a closed-loop fashion:
 ## Project Structure
 
 ```
-├── takeoff.py                   # Main mission controller
+├── liftoff.py                   # Main mission controller
 ├── reload.py                    # Quick KSP quickload utility
 ├── config.ini                   # Connection and mission parameters
 ├── reentry_plan.csv             # Reentry flap/angle schedule

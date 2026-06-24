@@ -27,7 +27,7 @@ class Rendezvous:
             self.follow(maxSpeed)
         
         time.sleep(2)
-        self.flight.deploySolarPanels()
+        self.flight.vessel.deploySolarPanels()
         self.dock()
         
     
@@ -53,7 +53,6 @@ class Rendezvous:
         self.TargetPropelant = self.flight.conn.space_center.active_vessel.resources.with_resource("LiquidFuel")[(1 + count) % 2]
 
         logging.info(f"Transfering fuel")
-        #propelantLeft = round(left * self.TargetPropelant.amount / self.TargetLox.amount)
         self.flight.conn.space_center.ResourceTransfer.start(self.TankerLox.part,self.TargetLox.part,"Oxidizer",self.TankerLox.amount-leftOxidizer)
         self.flight.conn.space_center.ResourceTransfer.start(self.TankerPropelant.part,self.TargetPropelant.part,"LiquidFuel",self.TankerPropelant.amount-leftFuel)
         
@@ -65,16 +64,16 @@ class Rendezvous:
         self.target.vessel.control.rcs = True
         self.target.conn.space_center.target_vessel = self.flight.vessel
         self.target.conn.space_center.target_docking_port = self.flight.vessel.parts.docking_ports[0]
-        self.target.setSAS(mode=self.target.vessel.control.sas_mode.target)
+        self.target.vessel.setSAS(mode=self.target.vessel.control.sas_mode.target)
         time.sleep(5)
-        self.target.activateRCS(False)
+        self.target.vessel.activateRCS(False)
 
         logging.info("Facing vessel")
         self.flight.control()
         self.flight.vessel.control.rcs = True
         self.flight.conn.space_center.target_vessel = self.target.vessel
         self.flight.conn.space_center.target_docking_port = self.target.vessel.parts.docking_ports[0]
-        self.flight.setSAS(mode=self.flight.vessel.control.sas_mode.target)
+        self.flight.vessel.setSAS(mode=self.flight.vessel.control.sas_mode.target)
         time.sleep(5)
         
 
@@ -83,8 +82,8 @@ class Rendezvous:
             try:
                 self.facing()
                 self.flight.control()
-                self.flight.activateRCS()
-                self.flight.setSAS(mode=self.flight.vessel.control.sas_mode.target)
+                self.flight.vessel.activateRCS()
+                self.flight.vessel.setSAS(mode=self.flight.vessel.control.sas_mode.target)
                 self.flight.vessel.control.forward = 1
                 while self.speed() < 0.5:
                     time.sleep(0.1)
@@ -140,7 +139,7 @@ class Rendezvous:
             warp_time = self.flight.conn.space_center.active_vessel.orbit.time_of_closest_approach(self.target.vessel.orbit)
         self.flight.conn.space_center.warp_to(warp_time)
         #self.flight.conn.space_center.warp_to(self.flight.conn.space_center.active_vessel.orbit.time_of_closest_approach(self.target.vessel.orbit))
-        self.flight.setSAS(mode=self.flight.vessel.control.sas_mode.retrograde)
+        self.flight.vessel.setSAS(mode=self.flight.vessel.control.sas_mode.retrograde)
         time.sleep(5)
         dspeed = Derivative(self.speed, 0.01)
         self.flight.vessel.control.throttle = 0.1
@@ -153,14 +152,14 @@ class Rendezvous:
         self.flight.vessel.control.throttle = 0
 
     def follow(self, maxSpeed=6):
-        self.flight.setSAS(mode=self.flight.vessel.control.sas_mode.target)
+        self.flight.vessel.setSAS(mode=self.flight.vessel.control.sas_mode.target)
         time.sleep(5)
         self.flight.vessel.control.throttle = 0.1
         
         while self.speed() < maxSpeed:
             time.sleep(0.1)
         self.flight.vessel.control.throttle = 0
-        self.flight.setSAS(mode=self.flight.vessel.control.sas_mode.retrograde)
+        self.flight.vessel.setSAS(mode=self.flight.vessel.control.sas_mode.retrograde)
         #time.sleep(0.5)
         if self.distanceForecast() < 10:
             self.flight.conn.space_center.warp_to(self.flight.conn.space_center.active_vessel.orbit.time_of_closest_approach(self.target.vessel.orbit) - 10)

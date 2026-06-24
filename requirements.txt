@@ -2,3 +2,4 @@ krpc
 numpy
 pandas
 rich
+dash

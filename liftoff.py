@@ -1,5 +1,4 @@
-import logging, time, os, sys
-import math
+import logging, time, os, sys, math, subprocess
 from libs.flightplan import FlightPlan
 from libs.rendezvous import Rendezvous
 from libs.connect import Connect
@@ -10,7 +9,12 @@ vesselName = sys.argv[2]
 target = sys.argv[3]
 conn = Connect.start('Takeoff')
 
-setup_logging()
+# init logger
+logFilePath = os.path.join("/dev/shm/", f"{vesselName.replace(' ','-')}_{plan}.log")
+os.remove(logFilePath) if os.path.exists(logFilePath) else None
+setup_logging(level=logging.DEBUG, path=logFilePath)
+
+
 
 
 timeToOrbit = 227.8
@@ -105,8 +109,8 @@ if not alreadyFlying:
             flight.landAtKSCSequence()
             flight.desorbit(4)
             flight.reentry("reentry_plan.csv")
-            flight.setFrontFlap(30)
-            flight.setBackFlap(90)
+            flight.vessel.setFrontFlap(30)
+            flight.vessel.setBackFlap(90)
             logging.info("landing")
             flight.landing()
             flight.touchDown()
@@ -128,9 +132,9 @@ if not alreadyFlying:
     conn.space_center.quicksave()
     alreadyFlying = True
 if plan == "transfer":
-    flight.deploySolarPanels()
-    flight.openDockingPort(False)
-    flight.deployAntenna()
+    flight.vessel.deploySolarPanels()
+    flight.vessel.openDockingPort(False)
+    flight.vessel.deployAntenna()
     origin_body_name = conn.space_center.active_vessel.orbit.body.name
     
     #conn.space_center.load_space_center()
@@ -143,8 +147,8 @@ if plan == "testorbit":
     flight.landAtKSCSequence()
     flight.desorbit(4)
     flight.reentry("reentry_plan.csv")
-    flight.setFrontFlap(30)
-    flight.setBackFlap(90)
+    flight.vessel.setFrontFlap(30)
+    flight.vessel.setBackFlap(90)
     flight.landing()
     flight.touchDown()
     exit()
@@ -168,18 +172,42 @@ if plan == "rendezvous":
     flight.landAtKSCSequence()
     flight.desorbit(4)
     flight.reentry("reentry_plan.csv")
-    flight.setFrontFlap(30)
-    flight.setBackFlap(90)
+    flight.vessel.setFrontFlap(30)
+    flight.vessel.setBackFlap(90)
 if plan == "test":
+    # Launch graph in subprocess and keep handle to terminate it on exit
+    graph_proc = subprocess.Popen([
+        "python3",
+        "graph.py",
+        f"--log={logFilePath}",
+        f"--lat={flight.padCoordinates['lat']}",
+        f"--lon={flight.padCoordinates['long']}",
+        f"--altitude={conn.space_center.active_vessel.flight().mean_altitude}"
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    print(f"Graph subprocess started with PID: {graph_proc.pid}")
+    print(f"Graph available at http://127.0.0.1:8050/")
+
     flight.prepareLanding()
 if plan == "reentry":
     #flight.landAtKSCSequence()
     #flight.desorbit(4)
     flight.reentry("reentry_plan.csv")
-    flight.setFrontFlap(30)
-    flight.setBackFlap(70)
+    flight.vessel.setFrontFlap(30)
+    flight.vessel.setBackFlap(70)
 if plan == "landing":
     flight.prepareLanding()
 logging.info("landing")
 flight.landing()
 flight.touchDown()
+
+# If a graph subprocess was launched, terminate it now (no helper functions per user request)
+if 'graph_proc' in globals() and graph_proc is not None:
+    try:
+        if graph_proc.poll() is None:
+            graph_proc.terminate()
+            try:
+                graph_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                graph_proc.kill()
+    except Exception:
+        pass

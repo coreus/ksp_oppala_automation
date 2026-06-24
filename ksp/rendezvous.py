@@ -75,7 +75,7 @@ class Rendezvous:
         self.target.conn.space_center.target_docking_port = self.flight.vessel.parts.docking_ports[0]
         self.target.setSAS(mode=self.target.vessel.control.sas_mode.target)
         time.sleep(5)
-        self.target.activateRCS(False)
+        self.target.vessel.activateRCS(False)
 
         logging.info("Orienting tanker toward target")
         self.flight.control()
