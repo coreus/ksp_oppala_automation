@@ -14,7 +14,6 @@ class AbstractTuning(metaclass=abc.ABCMeta):
 
     def setTargetPosition(self,target):
         self.targetPosition = target
-        #self.reset()
 
     def getTargetPosition(self):
         return self.targetPosition

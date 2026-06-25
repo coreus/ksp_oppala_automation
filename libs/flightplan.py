@@ -75,6 +75,14 @@ class FlightPlan:
     def setLandingPointFromPad(self,x,y):
         self.landingPoint = [x,y]
     
+    def getDistanceToLandingPoint(self):
+        positionFromPad = self.getPositionFromPad()
+        return math.sqrt(pow(positionFromPad[0] - self.landingPoint[0],2) + pow(positionFromPad[2] - self.landingPoint[1],2))
+
+    def getVectorToLandingPoint(self):
+        positionFromPad = self.getPositionFromPad()
+        return (self.landingPoint[0] - positionFromPad[0],self.landingPoint[1] - positionFromPad[2])
+
     def getYawtoPoint(self,x,y) -> float:
         positionFromPad = self.getPositionFromPad()
         yaw = math.degrees(math.atan2(x - positionFromPad[0],y - positionFromPad[2]))
@@ -335,7 +343,7 @@ class FlightPlan:
         logging.info(str(self.padCoordinates['long']))
         #time.sleep(burnDuration)
         self.vessel.control.throttle = 0
-        #self.curveFlaps()
+        
         self.vessel.setBackFlap(40)
         self.vessel.setFrontFlap(40)
         
@@ -392,6 +400,10 @@ class FlightPlan:
     def getDirectionFromPad(self) -> tuple[float,float,float]:
         return self.vessel.direction(self.vessel.surface_reference_frame)
     
+    def getPlanDirectionFromPad(self) -> tuple[float,float]:
+        vector3D = self.getDirectionFromPad()
+        return (vector3D[0],vector3D[2])
+
     def yawToPoint(self, lat,long)-> int:
         #radius = self.vessel.orbit.body.equatorial_radius
         
@@ -418,36 +430,10 @@ class FlightPlan:
         else :
             return angle
 
-    def curveFlaps(self) -> None:
-        logging.info("curve flaps")
-        #back flaps
-        self.vessel.parts.robotic_hinges[0].target_angle = 20
-        self.vessel.parts.robotic_hinges[1].target_angle = 20
-
-        #front flaps
-        self.vessel.parts.robotic_hinges[2].target_angle = 20
-        self.vessel.parts.robotic_hinges[3].target_angle = 20
-
     def logDynamicPressure(self) -> None:
         logging.debug("dynamic pressure - back flaps :" + str(self.getBackDynamicPressure()))
         logging.debug("dynamic pressure - front flaps :" + str(self.getFrontDynamicPressure()))
 
-    def turnLeft(self) -> None:
-        #front flaps
-        self.vessel.parts.robotic_hinges[2].target_angle = self.vessel.parts.robotic_hinges[2].target_angle - 3
-        
-    def turnRight(self) -> None:
-        #front flaps
-        self.vessel.parts.robotic_hinges[3].target_angle = self.vessel.parts.robotic_hinges[3].target_angle - 3
-
-    def rollLeft(self) -> None:
-        self.roll = -1
-        
-    def rollRight(self) -> None:
-        self.roll = 1
-        
-    def rollNone(self) -> None:
-        self.roll = 0
         
     def setFlap(self,curve):
         self.vessel.setBackFlap(curve[0])
@@ -700,7 +686,7 @@ class FlightPlan:
         tuner.setTargetPosition(0)
         tuner.setThreshold(0.5)
         tuner.setReverse(True)
-        xTuner = XTuning(tuner.getTargetPosition,tuner.setTargetPosition,self.getDistanceFromPad,self.getPitch)
+        xTuner = XTuning(tuner.getTargetPosition,tuner.setTargetPosition,self.getVectorToLandingPoint,self.getPlanDirectionFromPad,self.getPitch)
         headTuner = HeadTuning(self.vessel.turnLeft,self.vessel.turnRight,self.vessel.goStraight,self.getHeading,self.setAutoPilotHeading)
         self.tuner = tuner
         self.xTuner = xTuner
@@ -769,7 +755,7 @@ class FlightPlan:
             if startLanding['bellyflop_now']: 
                 break
         tuner.setTargetPosition(0)
-        self.rollNone()
+        self.vessel.rollNone()
         self.vessel.auto_pilot.target_roll = 0
         self.bellyFlop()
         
