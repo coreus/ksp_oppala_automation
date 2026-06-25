@@ -3,7 +3,7 @@ import math
 import logging
 
 class XTuning(AbstractPredictTuning):
-    MAX_ANGLE = 10
+    MAX_ANGLE = 15
     def __init__(self,getTargetPitch, setTargetPitch, getVector, getDirection, getPitch) -> None:
         
         self.getTargetPitch = getTargetPitch

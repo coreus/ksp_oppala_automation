@@ -1,7 +1,7 @@
 from .abstract_predict_tuning import AbstractPredictTuning
 import logging
 
-class YTuning(AbstractPredictTuning):
+class BankingTuning(AbstractPredictTuning):
     MAX_ANGLE = 5
     def __init__(self,getTargetRoll, setTargetRoll, getY, getRoll) -> None:
         super().__init__(getY)
@@ -22,7 +22,7 @@ class YTuning(AbstractPredictTuning):
 
     def update(self,k):
         logging.debug('target roll: ' + str(self.getTargetRoll()) + ' current roll: ' + str(self.getRoll()) + ' k: ' + str(k) + ' step: ' + str(self.step))
-        if abs(self.getTargetRoll()-self.getRoll())<2 and abs(self.getTargetRoll() - k*self.step) <= YTuning.MAX_ANGLE and k != 0:
+        if abs(self.getTargetRoll()-self.getRoll())<2 and abs(self.getTargetRoll() - k*self.step) <= BankingTuning.MAX_ANGLE and k != 0:
             self.setTargetRoll(self.getTargetRoll() - k*self.step)
         
         

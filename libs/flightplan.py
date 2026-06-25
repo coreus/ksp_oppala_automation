@@ -10,7 +10,7 @@ from .derivative import Derivative
 from .dataset import Dataset
 from .flaptuning import FlapTuningV2
 from .xtuning import XTuning
-from .ytuning import YTuning
+from .banking_tuning import BankingTuning
 from .head_tuning import HeadTuning
 from .landing_guidance import shouldStartLanding
 from .oppala import Oppala
@@ -109,7 +109,7 @@ class FlightPlan:
             time.sleep(1.5)
             logging.debug("GPS long : " + str(self.telemetry.streamLongitude()()) + " lat : " + str(self.telemetry.streamLatitude()()) + " altitude : " + str(self.altitude()))
         self.vessel.auto_pilot.engage()
-        self.vessel.auto_pilot.target_pitch_and_heading(90, 90)
+        self.vessel.auto_pilot.target_pitch_and_heading(90, (self.getYawtoPoint(self.landingPoint[0],self.landingPoint[1]) + 180 ) % 360)
         self.vessel.auto_pilot.target_roll=0
         stageSeparation = False
         while True:
@@ -679,9 +679,9 @@ class FlightPlan:
         self.vessel.auto_pilot.engage()
         self.vessel.auto_pilot.reference_frame = self.vessel.surface_reference_frame
         self.vessel.control.rcs = False
-        self.vessel.auto_pilot.target_roll = 0
+        #self.vessel.auto_pilot.target_roll = 0
         self.vessel.auto_pilot.target_pitch = 0
-        self.vessel.auto_pilot.target_heading = self.flight.heading
+        #self.vessel.auto_pilot.target_heading = self.flight.heading
         tuner = FlapTuningV2(self.vessel.getFrontFlapAngle,self.vessel.getBackFlapAngle,self.vessel.setFrontFlap, self.vessel.setBackFlap,self.getPitch,self.getAtmosphereDensity)
         tuner.setTargetPosition(0)
         tuner.setThreshold(0.5)
