@@ -53,6 +53,8 @@ class AbstractPredictTuning(AbstractTuning):
                 k = -1
             if (self.positionT1 > self.targetPosition and self.deltaPositionT1 < 0) or (self.positionT1 < self.targetPosition and self.deltaPositionT1 < 0):
                 k = 1
+            if self.positionT1 < self.targetPosition and self.deltaPositionT1 < -.1:
+                k = 5
             logging.debug('k=' + str(k) + ' wont reach target position')
             self.update(k)
         else:
